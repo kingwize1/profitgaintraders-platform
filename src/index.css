@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #03060d;
+    color: #f1f5f9;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Spatial OS subtle void grid background (inspired by nexus-spatial-os-card-sm.mp4) */
+.spatial-void {
+  background-color: #03060d;
+  background-image:
+    radial-gradient(ellipse 70% 45% at 50% 0%, rgba(30, 58, 138, 0.22), transparent 72%),
+    radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.08) 1px, transparent 0);
+  background-size: 100% 100%, 28px 28px;
+}
+
+/* Core Orb orbital motion — compositor-only transform/opacity, pauses on reduced motion */
+@keyframes orbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbitPulse {
+  0%, 100% {
+    opacity: 0.78;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+.orb-ring-slow {
+  animation: orbitSpin 24s linear infinite;
+}
+
+.orb-ring-reverse {
+  animation: orbitSpin 36s linear infinite reverse;
+}
+
+.orb-core-pulse {
+  animation: orbitPulse 4.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb-ring-slow,
+  .orb-ring-reverse,
+  .orb-core-pulse {
+    animation: none;
+  }
+}

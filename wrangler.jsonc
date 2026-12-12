@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "profitgaintraders-web",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-12",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "routes": [
+    {
+      "pattern": "profitgaintraders.com/*",
+      "zone_name": "profitgaintraders.com"
+    },
+    {
+      "pattern": "www.profitgaintraders.com/*",
+      "zone_name": "profitgaintraders.com"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "PGT_PIXEL_KV",
+      "id": "363bcc28ff824b3b91958a7850a24d5b"
+    }
+  ],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/pixel*", "/track"]
+  },
+  "vars": {
+    "TRADELOCKER_ENV": "live",
+    "QUANTGPT_MCP_URL": "https://terminal.quantgpt.co/mcp",
+    "METAAPI_REGION": "new-york",
+    "MASTER_ALGORITHM_NAME": "PGT Gargantuan"
+  }
+}
