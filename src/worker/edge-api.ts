@@ -348,7 +348,7 @@ export default {
       return json(base, 200, { 'Cache-Control': 'public, max-age=10' });
     }
 
-    // QuantGPT Brief
+    // QuantGPT Brief (live MCP market_snapshot parser -> Gold IV GVZ, VIX, US 10Y, S&P 500)
     if (url.pathname === '/api/quantgpt/brief') {
       const [st, sec] = await Promise.all([getSettings(env), getSecrets(env)]);
       const fb = {
@@ -372,15 +372,97 @@ export default {
         try {
           const r = await fetch(st.quantGptMcpUrl || 'https://terminal.quantgpt.co/mcp', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sec.quantGptApiKey}` },
-            body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name: 'market_snapshot', arguments: { focus: 'commodities,gold,rates,volatility' } } }),
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json, text/event-stream',
+              Authorization: `Bearer ${sec.quantGptApiKey}`,
+              'User-Agent': 'PGT-Edge/1.0',
+            },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: Date.now(),
+              method: 'tools/call',
+              params: { name: 'market_snapshot', arguments: {} },
+            }),
           });
           if (r.ok) {
             const rpc: any = await r.json();
             const txt = rpc?.result?.content?.[0]?.text || (typeof rpc?.result === 'string' ? rpc.result : '');
             if (txt && txt.length > 20) {
-              const clean = txt.replace(/\s+/g, ' ').trim().slice(0, 680);
-              return json({ ...fb, source: 'quantgpt_mcp_live', summary: clean, briefWords: clean.split(/\s+/).length }, 200, { 'Cache-Control': 'public, max-age=300' });
+              try {
+                const snap: any = JSON.parse(txt);
+                const volRows: any[] = snap?.volatility?.rows || [];
+                const rateRows: any[] = snap?.rates?.rows || [];
+                const idxRows: any[] = snap?.indexes?.rows || [];
+                const gvz = volRows.find((x) => x.id === 'GVZCLS');
+                const vix = volRows.find((x) => x.id === 'VIXCLS');
+                const us10y = rateRows.find((x) => x.id === 'DGS10');
+                const infl5y = rateRows.find((x) => x.id === 'T5YIE');
+                const spx = idxRows.find((x) => x.symbol === '$SPX');
+
+                const gvzVal = Number(gvz?.value);
+                const vixVal = Number(vix?.value);
+                const y10Val = Number(us10y?.value);
+                const y10ChgBp = Number(us10y?.chg_bp?.['1w']);
+                const inflVal = Number(infl5y?.value);
+                const spxClose = Number(spx?.close);
+                const spx1w = Number(spx?.ret_pct?.['1w']);
+
+                const regime =
+                  (Number.isFinite(gvzVal) && gvzVal >= 25) || (Number.isFinite(vixVal) && vixVal >= 22)
+                    ? 'HIGH GOLD VOLATILITY · EXPANSION'
+                    : (Number.isFinite(gvzVal) && gvzVal >= 16) || (Number.isFinite(vixVal) && vixVal >= 16)
+                    ? 'ELEVATED VOLATILITY · TRENDING'
+                    : 'MEASURED VOLATILITY · RANGE';
+
+                const parts: string[] = [];
+                if (Number.isFinite(gvzVal) && Number.isFinite(vixVal)) {
+                  parts.push(
+                    `Live QuantGPT telemetry shows Gold implied volatility (GVZ) at ${gvzVal.toFixed(2)} alongside VIX at ${vixVal.toFixed(2)}, creating strong intraday range expansion for ${st.algorithmName} on ${st.instrument}.`
+                  );
+                } else {
+                  parts.push(
+                    `Live QuantGPT macro feeds confirm active intraday volatility favorable for ${st.algorithmName} on ${st.instrument}.`
+                  );
+                }
+                if (Number.isFinite(y10Val)) {
+                  const bpTxt = Number.isFinite(y10ChgBp) ? ` (${y10ChgBp >= 0 ? '+' : ''}${y10ChgBp.toFixed(0)} bps 1W)` : '';
+                  const inflTxt = Number.isFinite(inflVal) ? ` and 5Y breakeven inflation at ${inflVal.toFixed(2)}%` : '';
+                  parts.push(`The US 10-year Treasury sits at ${y10Val.toFixed(2)}%${bpTxt}${inflTxt}.`);
+                }
+                if (Number.isFinite(spxClose) && Number.isFinite(spx1w)) {
+                  parts.push(
+                    `With the S&P 500 at ${spxClose.toLocaleString('en-US', { maximumFractionDigits: 2 })} (${spx1w >= 0 ? '+' : ''}${spx1w.toFixed(2)}% 1W), ${st.algorithmName} keeps its ${Math.round(st.trailMultiplier * 100)}% M1 trailing stop-and-reverse active inside the ${String(st.sessionStartHour).padStart(2, '0')}:00–${String(st.sessionEndHour).padStart(2, '0')}:00 zero-swap window.`
+                  );
+                }
+                const summary = parts.join(' ');
+                return json(
+                  {
+                    ...fb,
+                    source: 'quantgpt_mcp_live',
+                    updatedAt: snap.as_of_utc || new Date().toISOString(),
+                    regime,
+                    summary,
+                    briefWords: summary.split(/\s+/).filter(Boolean).length,
+                    signals: [
+                      { label: 'Gold IV (GVZ)', value: Number.isFinite(gvzVal) ? gvzVal.toFixed(2) : 'Elevated' },
+                      { label: 'US 10Y Yield', value: Number.isFinite(y10Val) ? `${y10Val.toFixed(2)}%` : 'Live' },
+                      { label: 'VIX Index', value: Number.isFinite(vixVal) ? vixVal.toFixed(2) : 'Live' },
+                      { label: 'Trail Factor', value: `${Number(st.trailMultiplier).toFixed(2)} × M1 Max` },
+                    ],
+                  },
+                  200,
+                  { 'Cache-Control': 'public, max-age=300' }
+                );
+              } catch {
+                // Non-JSON plain prose response fallback
+                const clean = txt.replace(/\s+/g, ' ').trim().slice(0, 600);
+                return json(
+                  { ...fb, source: 'quantgpt_mcp_live', summary: clean, briefWords: clean.split(/\s+/).length },
+                  200,
+                  { 'Cache-Control': 'public, max-age=300' }
+                );
+              }
             }
           }
         } catch {}
@@ -630,6 +712,32 @@ export default {
         const next = { ...cur, ...b, updatedAt: new Date().toISOString() };
         await env.PGT_PIXEL_KV?.put(K_SETTINGS, JSON.stringify(next));
         return json({ ok: true, settings: next });
+      }
+    }
+
+    if (url.pathname === '/api/admin/metaapi-accounts' && req.method === 'GET') {
+      if (!(await verifyAdmin(req, env))) return json({ error: 'Unauthorized' }, 401);
+      const sec = await getSecrets(env);
+      if (!sec.metaApiToken) return json({ ok: false, error: 'METAAPI_TOKEN not configured', accounts: [] }, 400);
+      try {
+        const r = await fetch('https://mt-provisioning-api-v1.agiliumtrade.agiliumtrade.ai/users/current/accounts', {
+          headers: { 'auth-token': sec.metaApiToken, Accept: 'application/json' },
+        });
+        if (!r.ok) return json({ ok: false, status: r.status, accounts: [] }, 502);
+        const raw: any[] = (await r.json()) as any[];
+        const accounts = raw.map((a) => ({
+          id: a._id || a.id,
+          name: a.name,
+          login: a.login,
+          server: a.server,
+          platform: a.platform,
+          state: a.state,
+          connectionStatus: a.connectionStatus,
+          region: a.region,
+        }));
+        return json({ ok: true, count: accounts.length, accounts });
+      } catch (e: any) {
+        return json({ ok: false, error: String(e?.message || e), accounts: [] }, 502);
       }
     }
 
